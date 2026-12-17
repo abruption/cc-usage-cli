@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.0](https://github.com/abruption/cc-usage-cli/compare/v2.0.0...v2.1.0) (2026-12-17)
+
+
+### Features
+
+* **runtime:** support Node.js 26 LTS ([#20](https://github.com/abruption/cc-usage-cli/issues/20)) ([84b7db2](https://github.com/abruption/cc-usage-cli/commit/84b7db26a88e4af1fa75255220db83bf93f8eeda))
+
 ## [2.0.0](https://github.com/abruption/cc-usage-cli/compare/v1.1.1...v2.0.0) (2026-10-28)
 
 
