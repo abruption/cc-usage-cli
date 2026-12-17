@@ -22,8 +22,8 @@ Reads your local OAuth credentials, sends a minimal Haiku probe (free — includ
 
 ## Install
 
-Use a supported, security-patched Node.js runtime: **22.23.4+ within 22.x** or
-**24.22.1+ within 24.x**. Prefer the latest patch of either supported line.
+Use **Node.js 22.23.4+ within 22.x**, **24.22.1+ within 24.x**, or
+**26.15.0+ within 26.x**. Use the latest security patch in your chosen line.
 
 ```bash
 npm install -g cc-usage-cli
@@ -79,7 +79,7 @@ Results are cached for 60 seconds at `~/.cache/cc-usage-cli/`.
 
 ## Requirements
 
-- Node.js 22.23.4+ (22.x) or 24.22.1+ (24.x)
+- Node.js 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.15.0+ (26.x)
 - Active Claude Code subscription (Pro, Max, or Team)
 - Claude Code must have been run at least once (to generate credentials)
 
@@ -94,16 +94,16 @@ MIT
 
 ## Runtime and dependency security
 
-The supported Node.js minimums match the [October 21, 2026 security
+The Node.js 22.x and 24.x minimums come from the [October 21, 2026 security
 release](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases).
+The 26.x minimum comes from the [December 9, 2026 security
+release](https://nodejs.org/en/blog/release/v26.15.0).
 Node 18 and 20 are retired from this project's support and CI because they are
 end-of-life upstream; users on those lines must upgrade before updating this CLI.
-Node 26 is not yet in the supported/tested matrix. This is an intentional runtime
-compatibility change, not a change to credential handling or API requests.
 `engines` documents support and can produce npm warnings; it does not update or
 enforce the security of an already installed runtime.
 
-CI tests both exact supported minimums on Linux and Node 24.22.1 on macOS and
+CI tests all three supported minimums on Linux and Node 24.22.1 on macOS and
 Windows, including installation and help/version checks of the packed CLI using
 an empty temporary home. Update these minimums when upstream security fixes
 require it, and keep local runtimes on the latest supported patch.
