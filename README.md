@@ -22,8 +22,8 @@ Reads your local OAuth credentials, sends a minimal Haiku probe (free — includ
 
 ## Install
 
-Use **Node.js 22.23.4+ within 22.x**, **24.22.1+ within 24.x**, or
-**26.15.0+ within 26.x**. Use the latest security patch in your chosen line.
+Use **Node.js 22.24.0+ within 22.x**, **24.24.0+ within 24.x**, or
+**26.15.1+ within 26.x**. Use the latest security patch in your chosen line.
 
 ```bash
 npm install -g cc-usage-cli
@@ -79,7 +79,7 @@ Results are cached for 60 seconds at `~/.cache/cc-usage-cli/`.
 
 ## Requirements
 
-- Node.js 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.15.0+ (26.x)
+- Node.js 22.24.0+ (22.x), 24.24.0+ (24.x), or 26.15.1+ (26.x)
 - Active Claude Code subscription (Pro, Max, or Team)
 - Claude Code must have been run at least once (to generate credentials)
 
@@ -94,23 +94,37 @@ MIT
 
 ## Runtime and dependency security
 
-The Node.js 22.x and 24.x minimums come from the [October 21, 2026 security
-release](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases).
-The 26.x minimum comes from the [December 9, 2026 security
-release](https://nodejs.org/en/blog/release/v26.15.0).
+The supported Node.js versions include the [December 2026 security fixes](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)
+and the [Node.js 26.15.1 update](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability).
 Node 18 and 20 are retired from this project's support and CI because they are
 end-of-life upstream; users on those lines must upgrade before updating this CLI.
 `engines` documents support and can produce npm warnings; it does not update or
 enforce the security of an already installed runtime.
 
-CI tests all three supported minimums on Linux and Node 24.22.1 on macOS and
+CI tests all three supported minimums on Linux and Node 24.24.0 on macOS and
 Windows, including installation and help/version checks of the packed CLI using
 an empty temporary home. Update these minimums when upstream security fixes
 require it, and keep local runtimes on the latest supported patch.
 
-`brace-expansion` is a development-only lint dependency; the lockfile uses 5.0.12
+`brace-expansion` is a development-only lint dependency; the lockfile uses 5.1.6
 to address CVE-2026-102276, CVE-2026-102278 and CVE-2026-102277. The published CLI
 has no runtime npm dependencies. Run `npm audit` and `npm audit --omit=dev`
 separately to distinguish tooling findings from production dependencies. A clean
 audit does not prove that every runtime vulnerability is unreachable or that an
 installed Node.js binary is patched.
+
+## GitHub Actions permissions
+
+Keep the repository workflow token read-only by default. Enable **Allow GitHub
+Actions to create and approve pull requests** for Release Please to manage its
+release PR. CI uses read-only contents access. The release job can write contents
+and pull requests. Only the publishing job requests an npm OIDC token.
+Configure npm trusted publishing for the existing `release-please.yml` workflow.
+
+Some required check names still contain an earlier Node.js version. The CI
+matrix keeps those names in `check_label` until the branch rules can change
+together. The `node` value selects the runtime, and each test job
+checks the installed version before installing dependencies.
+
+To retry publishing, dispatch the Release workflow from the main branch after
+checking the package version at that commit.
