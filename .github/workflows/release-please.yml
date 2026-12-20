@@ -6,58 +6,45 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   release-please:
-    runs-on: ubuntu-latest
     if: github.event_name == 'push'
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
-      id-token: write
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      sha: ${{ steps.release.outputs.sha }}
     steps:
-      - uses: googleapis/release-please-action@v5
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: release
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: actions/checkout@v7
-        if: ${{ steps.release.outputs.release_created }}
-
-      - uses: actions/setup-node@v7
-        if: ${{ steps.release.outputs.release_created }}
-        with:
-          node-version: '24.22.1'
-          registry-url: https://registry.npmjs.org
-          package-manager-cache: false
-
-      - if: ${{ steps.release.outputs.release_created }}
-        run: npm install --global npm@11.5.1
-      - if: ${{ steps.release.outputs.release_created }}
-        run: npm ci
-      - if: ${{ steps.release.outputs.release_created }}
-        run: npm test
-      - if: ${{ steps.release.outputs.release_created }}
-        run: npm publish --access public
-
-  publish-manual:
+  publish:
+    needs: release-please
+    if: >-
+      !cancelled() &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (needs.release-please.result == 'success' && needs.release-please.outputs.created == 'true' &&
+        needs.release-please.outputs.sha != ''))
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '24.22.1'
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || needs.release-please.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-
-      - run: npm install --global npm@11.5.1
       - run: npm ci
       - run: npm test
       - run: npm publish --access public
