@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.1.1](https://github.com/abruption/cc-usage-cli/compare/v2.1.0...v2.1.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **build:** update the lint lock and limit release permissions ([#23](https://github.com/abruption/cc-usage-cli/issues/23)) ([dea2b09](https://github.com/abruption/cc-usage-cli/commit/dea2b09d06dae9fe6c7e6979485d1fc16fe4c26b))
+* **output:** distinguish missing rate-limit data from zero usage ([#28](https://github.com/abruption/cc-usage-cli/issues/28)) ([92dcc10](https://github.com/abruption/cc-usage-cli/commit/92dcc105ce356eadd99ba1d38981a71830225f7d)), refs [#25](https://github.com/abruption/cc-usage-cli/issues/25)
+* **output:** report unavailable raw headers and retry the API ([#27](https://github.com/abruption/cc-usage-cli/issues/27)) ([757a476](https://github.com/abruption/cc-usage-cli/commit/757a4762e8bce6116b29eba3cc419c414749f409)), refs [#26](https://github.com/abruption/cc-usage-cli/issues/26)
+
 ## [2.1.0](https://github.com/abruption/cc-usage-cli/compare/v2.0.0...v2.1.0) (2026-12-17)
 
 
