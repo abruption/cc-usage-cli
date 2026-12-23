@@ -129,9 +129,13 @@ end-of-life upstream; users on those lines must upgrade before updating this CLI
 `engines` documents support and can produce npm warnings; it does not update or
 enforce the security of an already installed runtime.
 
-CI tests all three supported minimums on Linux and Node 24.24.0 on macOS and
+GitHub Actions tests all three supported minimums on Linux and Node 24.24.0 on
 Windows, including installation and help/version checks of the packed CLI using
-an empty temporary home. Update these minimums when upstream security fixes
+an empty temporary home. macOS is validated separately on a maintainer's Mac,
+using Node 24.24.0 and the same locked dependencies and checks (`npm ci`,
+`npm run check`, `npm test`, and `npm run test:pack`) on the exact candidate.
+Record the actual macOS test result separately; Linux/Windows CI success does
+not establish macOS success. Update these minimums when upstream security fixes
 require it, and keep local runtimes on the latest supported patch.
 
 `brace-expansion` is a development-only lint dependency; the lockfile uses 5.1.6
