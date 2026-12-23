@@ -1,7 +1,7 @@
 import { describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -148,10 +148,15 @@ interface CliInputs {
   capture?: object;
 }
 
-function isolatedCli(t: TestContext) {
+function isolatedCli(t: TestContext, initialCache?: object) {
   const home = mkdtempSync(join(tmpdir(), 'cc-usage-cli-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   mkdirSync(join(home, '.claude'));
+  if (initialCache) {
+    const cacheDir = join(home, '.cache', 'cc-usage-cli');
+    mkdirSync(cacheDir, { recursive: true });
+    writeFileSync(join(cacheDir, 'last-probe.json'), JSON.stringify(initialCache));
+  }
   const fixture = new URL('./cli-fixture.js', import.meta.url).href;
   const cli = fileURLToPath(new URL('../src/main.js', import.meta.url));
   const trace = join(home, 'calls.json');
@@ -172,6 +177,157 @@ function isolatedCli(t: TestContext) {
     return { ...result, calls };
   };
 }
+
+describe('rate-limit availability', () => {
+  function readJson(result: SpawnSyncReturns<string>): RateLimitInfo {
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  }
+
+  it('refreshes an old synthetic zero and caches the missing window as null', t => {
+    const legacy = makeMockInfo({
+      source: 'statusline-fallback',
+      fiveHour: { utilization: 0, reset: 0, status: 'allowed' },
+    });
+    const run = isolatedCli(t, { timestamp: Date.now(), rateLimits: legacy, rawHeaders: {} });
+    const capture = { five_hour: null, seven_day: { used_percentage: 41, resets_at: 1798000000 } };
+    const info = readJson(run(['--json'], { capture }));
+    assert.equal(info.cachedAt, undefined);
+    assert.equal(info.status, 'unknown');
+    assert.deepEqual(info.fiveHour, { status: 'unknown', utilization: null, reset: null });
+    assert.deepEqual(info.sevenDay, { status: 'allowed', utilization: 0.41, reset: 1798000000 });
+    assert.equal(info.representativeClaim, 'seven_day');
+    assert.equal(info.reset, null);
+
+    const cached = readJson(run(['--json']));
+    assert.ok(cached.cachedAt);
+    assert.deepEqual(cached.fiveHour, info.fiveHour);
+    const dashboard = run([]);
+    assert.equal(dashboard.status, 0, dashboard.stderr);
+    assert.match(dashboard.stdout, /5-Hour\s+unavailable/);
+    assert.match(dashboard.stdout, /7-Day.*41%/);
+    assert.match(dashboard.stdout, /5h resets: unavailable/);
+    assert.match(dashboard.stdout, /Status: ● unknown/);
+  });
+
+  it('refreshes stale or malformed cache entries instead of displaying them', t => {
+    const rateLimits = makeMockInfo();
+    const entry = { version: 2, timestamp: Date.now(), rateLimits, rawHeaders: MOCK_HEADERS };
+    for (const invalid of [
+      { ...entry, version: 1 },
+      { ...entry, timestamp: null },
+      { ...entry, timestamp: Date.now() + 600_000 },
+      { ...entry, timestamp: Date.now() - 61_000 },
+      { ...entry, rateLimits: { ...rateLimits, fiveHour: { status: 'allowed' } } },
+      { ...entry, rateLimits: { ...rateLimits, sevenDay: { ...rateLimits.sevenDay, reset: '0' } } },
+    ]) {
+      const result = isolatedCli(t, invalid)(['--json'], { headers: MOCK_HEADERS });
+      assert.equal(readJson(result).cachedAt, undefined);
+      assert.deepEqual(result.calls, ['api']);
+    }
+  });
+
+  it('preserves real zero usage and independent reset fields from the statusline', t => {
+    const run = isolatedCli(t);
+    const capture = {
+      five_hour: { used_percentage: null, resets_at: 1234 },
+      seven_day: { used_percentage: 0, resets_at: null },
+    };
+    const info = readJson(run(['--fresh', '--json'], { capture }));
+    assert.deepEqual(info.fiveHour, { status: 'unknown', utilization: null, reset: 1234 });
+    assert.deepEqual(info.sevenDay, { status: 'allowed', utilization: 0, reset: null });
+    assert.equal(info.reset, 1234);
+    assert.equal(info.representativeClaim, 'seven_day');
+    assert.equal(info.status, 'unknown');
+    const dashboard = run([]);
+    assert.match(dashboard.stdout, /5h resets: now/);
+    assert.match(dashboard.stdout, /7-Day.*\s0%/);
+    assert.match(dashboard.stdout, /7d resets: unavailable/);
+  });
+
+  it('reports a known limit even with a missing window and requires two readings for allowed', t => {
+    const run = isolatedCli(t);
+    const usage = (capture: object) => readJson(run(['--fresh', '--json'], { capture }));
+    const limited = usage({ five_hour: { used_percentage: 100 } });
+    assert.equal(limited.status, 'limited');
+    assert.equal(limited.fiveHour.utilization, 1);
+    assert.equal(limited.sevenDay.status, 'unknown');
+    assert.equal(limited.representativeClaim, 'five_hour');
+    const over = usage({ seven_day: { used_percentage: 110 } });
+    assert.equal(over.status, 'limited');
+    assert.equal(over.sevenDay.utilization, 1.1);
+    const missing = usage({ five_hour: { used_percentage: '0', resets_at: -1 }, seven_day: null });
+    assert.equal(missing.status, 'unknown');
+    assert.equal(missing.fiveHour.utilization, null);
+    assert.equal(missing.fiveHour.reset, null);
+    assert.equal(missing.representativeClaim, '');
+    const zero = { used_percentage: 0 };
+    assert.equal(usage({ five_hour: zero, seven_day: zero }).status, 'allowed');
+  });
+
+  it('distinguishes missing API headers from zero and preserves explicit statuses', t => {
+    const run = isolatedCli(t);
+    const headers = {
+      'anthropic-ratelimit-unified-status': 'allowed',
+      'anthropic-ratelimit-unified-7d-utilization': '0',
+      'anthropic-ratelimit-unified-7d-status': 'allowed',
+      'anthropic-ratelimit-unified-fallback': 'available',
+    };
+    const info = readJson(run(['--json'], { headers }));
+    assert.equal(info.status, 'allowed');
+    assert.deepEqual(info.fiveHour, { status: 'unknown', utilization: null, reset: null });
+    assert.deepEqual(info.sevenDay, { status: 'allowed', utilization: 0, reset: null });
+    assert.equal(info.reset, null);
+    assert.equal(info.fallbackPercentage, null);
+    const dashboard = run([]);
+    assert.match(dashboard.stdout, /5-Hour\s+unavailable/);
+    assert.match(dashboard.stdout, /7-Day.*\s0%/);
+    assert.match(dashboard.stdout, /Fallback: available\s+║/);
+  });
+
+  it('rejects partial numbers without losing valid fields or changing raw API headers', t => {
+    const run = isolatedCli(t);
+    const headers = {
+      ...MOCK_HEADERS,
+      'anthropic-ratelimit-unified-5h-utilization': '0.25oops',
+      'anthropic-ratelimit-unified-7d-reset': '123.4',
+      'anthropic-ratelimit-unified-7d-utilization': '1.1',
+      'anthropic-ratelimit-unified-fallback-percentage': '0',
+    };
+    const info = readJson(run(['--json'], { headers }));
+    assert.deepEqual(info.fiveHour, { status: 'allowed', utilization: null, reset: 1788511800 });
+    assert.equal(info.sevenDay.reset, null);
+    assert.equal(info.sevenDay.utilization, 1.1);
+    const dashboard = run([]);
+    assert.match(dashboard.stdout, /7-Day.*110%/);
+    assert.match(dashboard.stdout, /Fallback: available \(0%\)/);
+    assert.equal(run(['--raw']).stdout, renderRaw(headers) + '\n');
+  });
+
+  it('rejects underflow and overflowing percentages while keeping a true zero', t => {
+    const headers = {
+      ...MOCK_HEADERS,
+      'anthropic-ratelimit-unified-5h-utilization': '1e-400',
+      'anthropic-ratelimit-unified-7d-utilization': '1e308',
+      'anthropic-ratelimit-unified-fallback-percentage': '0e10',
+    };
+    const info = readJson(isolatedCli(t)(['--json'], { headers }));
+    assert.equal(info.fiveHour.utilization, null);
+    assert.equal(info.sevenDay.utilization, null);
+    assert.equal(info.fallbackPercentage, 0);
+  });
+
+  it('updates a missing dashboard reading when the API recovers during watch', t => {
+    const result = isolatedCli(t)(['--watch', '7'], {
+      capture: { five_hour: null, seven_day: { used_percentage: 41 } },
+      recoveryHeaders: MOCK_HEADERS,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.match(/5-Hour\s+unavailable/g)?.length, 2);
+    assert.match(result.stdout, /5-Hour.*67%/);
+    assert.deepEqual(result.calls, ['capture', 'capture', 'api']);
+  });
+});
 
 describe('--raw', () => {
   const capture = { five_hour: { used_percentage: 0 }, seven_day: { used_percentage: 41 } };

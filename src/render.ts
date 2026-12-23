@@ -1,6 +1,7 @@
 import type { RateLimitInfo } from './types.js';
 
-function formatCountdown(resetEpoch: number): string {
+function formatCountdown(resetEpoch: number | null): string {
+  if (resetEpoch === null) return 'unavailable';
   const now = Math.floor(Date.now() / 1000);
   const diff = resetEpoch - now;
   if (diff <= 0) return 'now';
@@ -13,10 +14,12 @@ function formatCountdown(resetEpoch: number): string {
   return `${mins}m`;
 }
 
-function progressBar(ratio: number, width = 20): string {
-  const filled = Math.round(ratio * width);
+function progressBar(ratio: number | null, width = 20): string {
+  if (ratio === null) return 'unavailable';
+  const filled = Math.min(width, Math.round(ratio * width));
   const empty = width - filled;
-  return '█'.repeat(filled) + '░'.repeat(empty) + ' ' + (ratio * 100).toFixed(0).padStart(3) + '%';
+  const bar = '█'.repeat(filled) + '░'.repeat(empty);
+  return `${barColor(ratio)}${bar} ${(ratio * 100).toFixed(0).padStart(3)}%\x1b[0m`;
 }
 
 function stripAnsi(s: string): string {
@@ -44,15 +47,12 @@ export function renderDashboard(info: RateLimitInfo): string {
   const hr = '═'.repeat(w);
   const pad = (s: string, len: number) => s + ' '.repeat(Math.max(0, len - stripAnsi(s).length));
 
-  const fiveBar = `${barColor(info.fiveHour.utilization)}${progressBar(info.fiveHour.utilization)}\x1b[0m`;
-  const sevenBar = `${barColor(info.sevenDay.utilization)}${progressBar(info.sevenDay.utilization)}\x1b[0m`;
-
   const lines = [
     `╔${hr}╗`,
     `║  ${pad('Claude Code Rate Limits', w - 2)} ║`,
     `╠${hr}╣`,
-    `║  ${pad(`5-Hour   ${fiveBar}`, w - 2)} ║`,
-    `║  ${pad(`7-Day    ${sevenBar}`, w - 2)} ║`,
+    `║  ${pad(`5-Hour   ${progressBar(info.fiveHour.utilization)}`, w - 2)} ║`,
+    `║  ${pad(`7-Day    ${progressBar(info.sevenDay.utilization)}`, w - 2)} ║`,
     `║  ${pad('', w - 2)} ║`,
     `║  ${pad(`Status: ${statusLabel(info.status)}`, w - 2)} ║`,
     `║  ${pad(`Tier: ${cleanTier(info.rateLimitTier)}`, w - 2)} ║`,
@@ -61,8 +61,8 @@ export function renderDashboard(info: RateLimitInfo): string {
   ];
 
   if (info.fallback) {
-    const fbPct = (info.fallbackPercentage * 100).toFixed(0);
-    lines.push(`║  ${pad(`Fallback: ${info.fallback} (${fbPct}%)`, w - 2)} ║`);
+    const percentage = info.fallbackPercentage === null ? '' : ` (${(info.fallbackPercentage * 100).toFixed(0)}%)`;
+    lines.push(`║  ${pad(`Fallback: ${info.fallback}${percentage}`, w - 2)} ║`);
   }
 
   lines.push(`╚${hr}╝`);

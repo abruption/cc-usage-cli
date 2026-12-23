@@ -11,25 +11,23 @@ export interface CredentialsFile {
   };
 }
 
-/** Parsed rate-limit info from API response headers */
+export interface RateLimitWindow {
+  status: string;
+  utilization: number | null;
+  reset: number | null;
+}
+
+/** Parsed usage from API headers or the statusline fallback. */
 export interface RateLimitInfo {
   status: string;
-  fiveHour: {
-    status: string;
-    utilization: number;
-    reset: number;
-  };
-  sevenDay: {
-    status: string;
-    utilization: number;
-    reset: number;
-  };
+  fiveHour: RateLimitWindow;
+  sevenDay: RateLimitWindow;
   representativeClaim: string;
   fallback: string;
-  fallbackPercentage: number;
+  fallbackPercentage: number | null;
   overageStatus: string;
   overageDisabledReason: string;
-  reset: number;
+  reset: number | null;
   subscriptionType: string;
   rateLimitTier: string;
   cachedAt?: number;
