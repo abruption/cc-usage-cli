@@ -66,6 +66,24 @@ It skips a repeat statusline capture only while the fallback cache is valid
 
 Results are cached for 60 seconds at `~/.cache/cc-usage-cli/`.
 
+## Missing usage data
+
+The dashboard shows `unavailable` for a missing usage reading or reset time.
+Each window can report one without the other. A measured zero still shows
+`0%`.
+
+When reading `--json`, check `utilization === null` before calculating remaining
+capacity. The `fiveHour` and `sevenDay` objects keep their existing keys.
+Missing or invalid `utilization` and `reset` values now use `null`, as do missing
+top-level `reset` and `fallbackPercentage` values. Reset times are positive Unix
+timestamps in seconds. A missing window status is `unknown`.
+
+The API supplies the overall `status` directly. The statusline fallback reports
+`limited` when either window reaches its limit, `allowed` when both readings
+are below their limits, and `unknown` otherwise. It sets `representativeClaim`
+to an empty string if neither window has usage data. Its top-level `reset`
+mirrors the 5-hour reset.
+
 ## Platform support
 
 | OS | Credentials path | Tested |

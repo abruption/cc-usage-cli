@@ -13,24 +13,46 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, unlinkSync } from '
 import { join } from 'node:path';
 import { homedir, platform } from 'node:os';
 import { execFileSync } from 'node:child_process';
-import type { RateLimitInfo } from './types.js';
+import { isResetTime, isUtilization } from './limits.js';
+import type { RateLimitInfo, RateLimitWindow } from './types.js';
 
 const CLAUDE_DIR = join(homedir(), '.claude');
 const SETTINGS_FILE = join(CLAUDE_DIR, 'settings.json');
 const CACHE_DIR = join(homedir(), '.cache', 'cc-usage-cli');
 const CAPTURE_FILE = join(CACHE_DIR, 'statusline-capture.json');
 
+interface StatuslineWindow {
+  used_percentage?: number | null;
+  resets_at?: number | null;
+}
+
 /** stdin → rate_limits structure (matches Claude Code's statusline protocol) */
 interface StatuslineStdin {
   rate_limits?: {
-    five_hour?: { used_percentage?: number | null; resets_at?: number | null } | null;
-    seven_day?: { used_percentage?: number | null; resets_at?: number | null } | null;
+    five_hour?: StatuslineWindow | null;
+    seven_day?: StatuslineWindow | null;
     model_scoped?: Array<{
       display_name?: string | null;
       utilization?: number | null;
       resets_at?: string | null;
     }> | null;
   } | null;
+}
+
+function readWindow(window?: StatuslineWindow | null): RateLimitWindow {
+  const percent = window?.used_percentage;
+  const epoch = window?.resets_at;
+  const reset = isResetTime(epoch) ? epoch : null;
+  const utilization = typeof percent === 'number' ? percent / 100 : null;
+  if (!isUtilization(utilization) || (utilization === 0 && percent !== 0)) {
+    return { status: 'unknown', utilization: null, reset };
+  }
+  return { status: utilization >= 1 ? 'limited' : 'allowed', utilization, reset };
+}
+
+function representativeClaim(fiveHour: number | null, sevenDay: number | null): string {
+  if (fiveHour === null) return sevenDay === null ? '' : 'seven_day';
+  return sevenDay === null || fiveHour >= sevenDay ? 'five_hour' : 'seven_day';
 }
 
 /**
@@ -178,35 +200,26 @@ export async function fallbackProbe(): Promise<RateLimitInfo> {
       rateLimitTier = creds?.claudeAiOauth?.rateLimitTier ?? 'unknown';
     } catch { /* ok */ }
 
-    const fiveHourPct = (raw.five_hour?.used_percentage ?? 0) / 100;
-    const sevenDayPct = (raw.seven_day?.used_percentage ?? 0) / 100;
-    const fiveHourReset = raw.five_hour?.resets_at ?? 0;
-    const sevenDayReset = raw.seven_day?.resets_at ?? 0;
-
-    const rateLimits: RateLimitInfo = {
-      status: fiveHourPct >= 1.0 || sevenDayPct >= 1.0 ? 'limited' : 'allowed',
-      fiveHour: {
-        status: fiveHourPct >= 1.0 ? 'limited' : 'allowed',
-        utilization: fiveHourPct,
-        reset: typeof fiveHourReset === 'number' ? fiveHourReset : 0,
-      },
-      sevenDay: {
-        status: sevenDayPct >= 1.0 ? 'limited' : 'allowed',
-        utilization: sevenDayPct,
-        reset: typeof sevenDayReset === 'number' ? sevenDayReset : 0,
-      },
-      representativeClaim: fiveHourPct >= sevenDayPct ? 'five_hour' : 'seven_day',
+    const fiveHour = readWindow(raw.five_hour);
+    const sevenDay = readWindow(raw.seven_day);
+    const statuses = [fiveHour.status, sevenDay.status];
+    let status = 'allowed';
+    if (statuses.includes('limited')) status = 'limited';
+    else if (statuses.includes('unknown')) status = 'unknown';
+    return {
+      status,
+      fiveHour,
+      sevenDay,
+      representativeClaim: representativeClaim(fiveHour.utilization, sevenDay.utilization),
       fallback: '',
-      fallbackPercentage: 0,
+      fallbackPercentage: null,
       overageStatus: '',
       overageDisabledReason: '',
-      reset: typeof fiveHourReset === 'number' ? fiveHourReset : 0,
+      reset: fiveHour.reset,
       subscriptionType,
       rateLimitTier,
       source: 'statusline-fallback',
-    } as RateLimitInfo & { source: string };
-
-    return rateLimits;
+    };
   } finally {
     // ALWAYS restore original statusLine — this is the critical safety guarantee
     const currentSettings = readSettings();

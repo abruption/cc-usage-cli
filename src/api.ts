@@ -1,5 +1,6 @@
-import type { RateLimitInfo } from './types.js';
+import type { RateLimitInfo, RateLimitWindow } from './types.js';
 import { readCredentials } from './credentials.js';
+import { isResetTime, isUtilization } from './limits.js';
 
 const API_URL = 'https://api.anthropic.com/v1/messages';
 
@@ -14,6 +15,20 @@ const PROBE_BODY = JSON.stringify({
   max_tokens: 1,
   messages: [{ role: 'user', content: 'hi' }],
 });
+
+function parseUtilization(value: string): number | null {
+  const decimal = /^(\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.exec(value);
+  if (!decimal) return null;
+  const ratio = Number(value);
+  // A nonzero significand that underflows to zero is not a measured 0%.
+  if (ratio === 0 && /[1-9]/.test(decimal[1])) return null;
+  return isUtilization(ratio) ? ratio : null;
+}
+
+function parseReset(value: string): number | null {
+  const epoch = Number(value);
+  return /^\d+$/.test(value) && isResetTime(epoch) ? epoch : null;
+}
 
 /**
  * Make a minimal API call and extract rate-limit headers.
@@ -62,25 +77,22 @@ export async function probeRateLimits(): Promise<{
   }
 
   const h = (name: string) => rawHeaders[`anthropic-ratelimit-unified-${name}`] ?? '';
+  const readWindow = (name: '5h' | '7d'): RateLimitWindow => ({
+    status: h(`${name}-status`) || 'unknown',
+    utilization: parseUtilization(h(`${name}-utilization`)),
+    reset: parseReset(h(`${name}-reset`)),
+  });
 
   const rateLimits: RateLimitInfo = {
     status: h('status'),
-    fiveHour: {
-      status: h('5h-status'),
-      utilization: parseFloat(h('5h-utilization')) || 0,
-      reset: parseInt(h('5h-reset'), 10) || 0,
-    },
-    sevenDay: {
-      status: h('7d-status'),
-      utilization: parseFloat(h('7d-utilization')) || 0,
-      reset: parseInt(h('7d-reset'), 10) || 0,
-    },
+    fiveHour: readWindow('5h'),
+    sevenDay: readWindow('7d'),
     representativeClaim: h('representative-claim'),
     fallback: h('fallback'),
-    fallbackPercentage: parseFloat(h('fallback-percentage')) || 0,
+    fallbackPercentage: parseUtilization(h('fallback-percentage')),
     overageStatus: h('overage-status'),
     overageDisabledReason: h('overage-disabled-reason'),
-    reset: parseInt(h('reset'), 10) || 0,
+    reset: parseReset(h('reset')),
     subscriptionType: oauth.subscriptionType,
     rateLimitTier: oauth.rateLimitTier,
     source: 'api',
