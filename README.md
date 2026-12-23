@@ -40,12 +40,22 @@ npx cc-usage-cli
 ```bash
 cc-usage-cli                # Dashboard (cached up to 60s)
 cc-usage-cli --json         # Machine-readable JSON
-cc-usage-cli --raw          # Raw response headers
+cc-usage-cli --raw          # Raw API response headers
 cc-usage-cli --watch [sec]  # Poll every N seconds (default: 60)
 cc-usage-cli --fresh        # Skip cache, always probe
 cc-usage-cli --version
 cc-usage-cli --help
 ```
+
+`--raw` reuses cached API headers. With a cached statusline result and valid
+credentials, it retries the API immediately. If headers are unavailable, a
+one-shot run writes a diagnostic to stderr, leaves stdout empty, and exits
+with code 1. A fresh fallback can still cache usage for the dashboard and
+`--json`.
+
+With `--watch --raw`, the CLI reports the error and retries on the next poll.
+It skips a repeat statusline capture only while the fallback cache is valid
+(up to 60 seconds). `--fresh` bypasses the cache.
 
 ## How it works
 

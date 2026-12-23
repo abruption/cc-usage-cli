@@ -3,6 +3,11 @@ import { readCredentials } from './credentials.js';
 
 const API_URL = 'https://api.anthropic.com/v1/messages';
 
+export function hasRateLimitHeaders(headers: Record<string, string>): boolean {
+  const status = headers?.['anthropic-ratelimit-unified-status'];
+  return typeof status === 'string' && status.trim() !== '';
+}
+
 // Cheapest possible probe: alias (no date suffix — immune to model deprecation)
 const PROBE_BODY = JSON.stringify({
   model: 'claude-haiku-4-5',
@@ -43,7 +48,7 @@ export async function probeRateLimits(): Promise<{
 
   await res.text();
 
-  if (!rawHeaders['anthropic-ratelimit-unified-status']) {
+  if (!hasRateLimitHeaders(rawHeaders)) {
     if (res.status === 401) {
       throw new Error(
         `Authentication failed (HTTP 401).\n` +

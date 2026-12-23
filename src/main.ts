@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { probeRateLimits } from './api.js';
+import { hasRateLimitHeaders, probeRateLimits } from './api.js';
 import { readCredentials, isTokenExpired } from './credentials.js';
 import { readCache, writeCache } from './cache.js';
 import { renderDashboard, renderRaw } from './render.js';
@@ -40,7 +40,7 @@ cc-usage-cli — Real-time Claude Code rate-limit dashboard
 Usage:
   cc-usage-cli                Show rate limits (cached up to 60s)
   cc-usage-cli --json         Output as JSON
-  cc-usage-cli --raw          Show raw response headers
+  cc-usage-cli --raw          Show API headers (one-shot exit 1 if unavailable)
   cc-usage-cli --watch [sec]  Poll every N seconds (default: 60)
   cc-usage-cli --fresh        Skip cache, always probe
   cc-usage-cli --version      Show version
@@ -65,21 +65,25 @@ function printVersion(): void {
   }
 }
 
-async function fetchLimits(fresh: boolean): Promise<{
+async function fetchLimits(opts: CliOptions): Promise<{
   rateLimits: RateLimitInfo;
   rawHeaders: Record<string, string>;
 }> {
-  if (!fresh) {
-    const cached = readCache();
-    if (cached) return { rateLimits: cached.rateLimits, rawHeaders: cached.rawHeaders };
-  }
+  const raw = opts.raw && !opts.json;
+  const watching = opts.watch !== false;
+  // Watch retries the API each poll. Only an unexpired fallback can spare --raw another capture.
+  const cached = opts.fresh || (watching && !raw) ? null : readCache();
+  const retryForHeaders = raw && cached !== null && !hasRateLimitHeaders(cached.rawHeaders);
+  if (cached && !watching && !retryForHeaders) return cached;
 
   // Check if token is expired — skip API probe and go straight to fallback
   let skipPrimary = false;
   try {
     const creds = readCredentials();
     if (isTokenExpired(creds)) {
-      console.error('⚠️  Token expired — using statusline fallback (auto-refreshes token)...');
+      console.error(retryForHeaders
+        ? '⚠️  Token expired.'
+        : '⚠️  Token expired — using statusline fallback (auto-refreshes token)...');
       skipPrimary = true;
     }
   } catch {
@@ -95,9 +99,11 @@ async function fetchLimits(fresh: boolean): Promise<{
       return result;
     } catch (primaryErr) {
       console.error(`⚠️  Primary probe failed: ${(primaryErr as Error).message.split('\n')[0]}`);
-      console.error('    Falling back to statusline capture...');
+      if (!retryForHeaders) console.error('    Falling back to statusline capture...');
     }
   }
+
+  if (retryForHeaders) return cached;
 
   // Fallback: statusline capture via claude -p
   const rateLimits = await fallbackProbe();
@@ -109,8 +115,12 @@ async function fetchLimits(fresh: boolean): Promise<{
 
 function output(opts: CliOptions, rateLimits: RateLimitInfo, rawHeaders: Record<string, string>): void {
   if (opts.json) console.log(JSON.stringify(rateLimits, null, 2));
-  else if (opts.raw) console.log(renderRaw(rawHeaders));
-  else console.log(renderDashboard(rateLimits));
+  else if (opts.raw) {
+    if (!hasRateLimitHeaders(rawHeaders)) {
+      throw new Error('Raw headers unavailable: the statusline fallback provides usage data only. Try --json.');
+    }
+    console.log(renderRaw(rawHeaders));
+  } else console.log(renderDashboard(rateLimits));
 }
 
 async function main(): Promise<void> {
@@ -123,7 +133,7 @@ async function main(): Promise<void> {
       const interval = opts.watch * 1000;
       for (;;) {
         try {
-          const { rateLimits, rawHeaders } = await fetchLimits(true);
+          const { rateLimits, rawHeaders } = await fetchLimits(opts);
           console.clear();
           output(opts, rateLimits, rawHeaders);
           console.log(`\n  Polling every ${opts.watch}s · Last: ${new Date().toLocaleTimeString()} · Ctrl+C to stop`);
@@ -133,7 +143,7 @@ async function main(): Promise<void> {
         await new Promise(r => setTimeout(r, interval));
       }
     } else {
-      const { rateLimits, rawHeaders } = await fetchLimits(opts.fresh);
+      const { rateLimits, rawHeaders } = await fetchLimits(opts);
       output(opts, rateLimits, rawHeaders);
     }
   } catch (err) {
